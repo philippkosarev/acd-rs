@@ -1,7 +1,7 @@
 //! TODO: crate description.
 
-use std::path::Path;
 use std::ffi::OsString;
+use std::path::Path;
 
 use os_str_bytes::OsStrBytesExt;
 
@@ -27,10 +27,12 @@ fn u8toa(mut num: u8, dst: &mut [u8]) -> u8 {
 
 /// Generates an encryption key for a given file.
 ///
-/// Returns [`None`] if the given `path` is invalid. A valid path must have a
-/// file name that is at least 4 bytes long. If the path's file name starts
-/// with `"data"` (case-insensitive), then the directory name must also be at
-/// least 4 bytes long.
+/// Returns [`None`] if the given path is invalid.
+///
+/// A valid path must have a file name that is at least 4 bytes long.
+///
+/// If the file name starts with `"data"` (case-insensitive), then the path
+/// must have a parent whose file name also needs to be at least 4 bytes long.
 #[allow(arithmetic_overflow)]
 pub fn new_crypt_key<P: AsRef<Path>>(path: P) -> Option<String> {
   let path: &Path = path.as_ref();
@@ -124,6 +126,34 @@ pub fn new_crypt_key<P: AsRef<Path>>(path: P) -> Option<String> {
 }
 
 
+macro_rules! do_crypt {
+  ($data:expr, $crypt_key:expr, $op:tt) => {{
+    let data: &mut [u8] = $data.as_mut();
+    let crypt_key: &[u8] = $crypt_key.as_ref();
+    let crypt_key_len: usize = crypt_key.len();
+    let mut n: usize = 0;
+    for i in 0..data.len() {
+      data[i] = data[i] $op crypt_key[n];
+      n = (n + 1) % crypt_key_len;
+    }
+  }};
+}
+
+
+/// Encrypts given bytes using the given encryption key.
+#[allow(arithmetic_overflow)]
+fn encrypt<D: AsMut<[u8]>, K: AsRef<[u8]>>(mut data: D, crypt_key: K) {
+  do_crypt!(data, crypt_key, +);
+}
+
+
+/// Decrypts given bytes using the given encryption key.
+#[allow(arithmetic_overflow)]
+fn decrypt<D: AsMut<[u8]>, K: AsRef<[u8]>>(mut data: D, crypt_key: K) {
+  do_crypt!(data, crypt_key, -);
+}
+
+
 #[cfg(test)]
 mod tests {
   use super::*;
@@ -160,8 +190,8 @@ mod tests {
     assert_eq!(n_digits, 3);
   }
 
- #[test]
-  fn test_new_crypt_key() {
+  #[test]
+  fn test_crypt_key_generation() {
     const FILE_TO_KEY: &[(&str, Option<&str>)] = &[
       (joinpath!("a", "testing"),         Some("254-7-113-249-206-21-55-104")),
       (joinpath!(".", "bc", "test"),      Some("192-45-0-55-66-241-55-117")),
@@ -184,5 +214,27 @@ mod tests {
         assert_eq!(*expected_key, new_key.as_deref());
       }
     }
+  }
+
+  #[test]
+  fn test_encryption_and_decryption() {
+    const PLAIN_DATA: &[u8] = b"Lorem ipsum dolor sit amet";
+    const ENCRYPTED_DATA: &[u8] = &[
+      125, 168, 164, 146, 161, // Lorem
+      85, // space
+      150, 160, 160, 170, 162, // ipsum
+      77, // space
+      154, 165, 153, 161, 166, // dolor
+      81, // space
+      160, 158, 169, // sit
+      77, // space
+      146, 158, 156, 165 // amet
+    ];
+    let mut buf = Vec::from(PLAIN_DATA);
+    let crypt_key = new_crypt_key("test").unwrap();
+    encrypt(&mut buf, &crypt_key);
+    assert_eq!(buf, ENCRYPTED_DATA);
+    decrypt(&mut buf, &crypt_key);
+    assert_eq!(buf, PLAIN_DATA);
   }
 }

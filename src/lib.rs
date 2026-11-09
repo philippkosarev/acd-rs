@@ -38,7 +38,7 @@ fn u8toa(mut num: u8, dst: &mut [u8]) -> u8 {
 /// If you have a relative path, it's good practice to
 /// [`canonicalize`](Path::canonicalize) it before passing it to this function.
 #[allow(arithmetic_overflow)]
-pub fn new_crypt_key<P: AsRef<Path>>(path: P) -> io::Result<String> {
+pub fn crypt_key<P: AsRef<Path>>(path: P) -> io::Result<String> {
   let path: &Path = path.as_ref();
   let Some(name) = path.file_name() else {
     return Err(io::Error::new(
@@ -185,7 +185,7 @@ fn decrypt(data: &mut Vec<u8>, crypt_key: &str) {
 /// Deserialises a [`HashMap`] to an acd file stream to and encrypts it using
 /// the given encryption key.
 ///
-/// The encryption key can be generated using the [`new_crypt_key`] function.
+/// The encryption key can be generated using the [`crypt_key`] function.
 pub fn dump<F, K, V>(
   file: &mut F, contents: &HashMap<K, V>, crypt_key: &str,
 ) -> io::Result<()>
@@ -227,7 +227,7 @@ where
 /// Deserialises an acd file stream to a [`HashMap`] and decrypts it using the
 /// given encryption key.
 ///
-/// The encryption key can be generated using the [`new_crypt_key`] function.
+/// The encryption key can be generated using the [`crypt_key`] function.
 pub fn load<F>(file: &mut F, crypt_key: &str) -> io::Result<HashMap<String, Vec<u8>>>
 where
   F: io::Read,
@@ -268,12 +268,14 @@ where
 
 #[cfg(test)]
 mod tests {
-  use super::*;
-
-  use std::path::{PathBuf, MAIN_SEPARATOR_STR as SEP};
+  use std::env;
+  use std::path::{Path, PathBuf, MAIN_SEPARATOR_STR as SEP};
+  use std::collections::HashMap;
   use std::io::Cursor;
 
   use constcat::concat as cat;
+
+  use super as acd;
 
   const TEST_CRYPT_KEY: &str = "192-45-0-55-66-241-55-117";
 
@@ -291,15 +293,15 @@ mod tests {
     let buf = &mut [0u8; 3];
     let mut n_digits;
 
-    n_digits = u8toa(5, buf);
+    n_digits = acd::u8toa(5, buf);
     assert_eq!(buf, b"5\0\0");
     assert_eq!(n_digits, 1);
 
-    n_digits = u8toa(32, buf);
+    n_digits = acd::u8toa(32, buf);
     assert_eq!(buf, b"32\0");
     assert_eq!(n_digits, 2);
 
-    n_digits = u8toa(255, buf);
+    n_digits = acd::u8toa(255, buf);
     assert_eq!(buf, b"255");
     assert_eq!(n_digits, 3);
   }
@@ -307,11 +309,11 @@ mod tests {
   #[test]
   fn test_crypt_key_generation() {
     const FILE_TO_KEY: &[(&str, &str)] = &[
+      (joinpath!(".", "bc", "test"),      TEST_CRYPT_KEY),
       (joinpath!("a", "testing"),         "254-7-113-249-206-21-55-104"),
-      (joinpath!(".", "bc", "test"),      "192-45-0-55-66-241-55-117"),
       (joinpath!("..", "def", "t"),       "116-0-0-131-66-101-171-171"),
       (joinpath!("..", "def", "tes"),     "76-155-0-171-66-241-55-116"),
-      (joinpath!("ghij", "🏎️"),            "226-151-245-145-58-247-28-144"),
+      (joinpath!("ghij", "\u{1F3CE}"),    "172-161-0-199-66-117-171-143"),
       (joinpath!("klmno", "data"),        "33-150-122-205-66-141-64-112"),
       (joinpath!("pqrstu", "data.acd"),   "175-71-117-68-22-131-59-118"),
       (joinpath!("vwxyz", "DAtAbaNAnA$"), "88-191-111-161-66-119-53-123"),
@@ -319,9 +321,9 @@ mod tests {
     for (path, expected_key) in FILE_TO_KEY {
       print!("path: {:?}, expected: {:?}", path, expected_key);
       let new_keys = [
-        new_crypt_key(path),
-        new_crypt_key(Path::new(path)),
-        new_crypt_key(PathBuf::from(path)),
+        acd::crypt_key(path),
+        acd::crypt_key(Path::new(path)),
+        acd::crypt_key(PathBuf::from(path)),
       ];
       println!(", got: {:?}", new_keys[0]);
       for new_key in new_keys {
@@ -345,9 +347,9 @@ mod tests {
       146, 0,0,0, 158, 0,0,0, 156, 0,0,0, 165, 0,0,0, // amet
     ];
     let mut buf = Vec::from(PLAIN_DATA);
-    encrypt(&mut buf, TEST_CRYPT_KEY);
+    acd::encrypt(&mut buf, TEST_CRYPT_KEY);
     assert_eq!(ENCRYPTED_DATA, buf);
-    decrypt(&mut buf, TEST_CRYPT_KEY);
+    acd::decrypt(&mut buf, TEST_CRYPT_KEY);
     assert_eq!(PLAIN_DATA, buf);
   }
 
@@ -366,10 +368,10 @@ mod tests {
       150, 0,0,0, 154, 0,0,0, 155, 0,0,0, 170, 0,0,0, // amet
     ];
     let contents = HashMap::from([("Lorem ipsum", b"dolor sit amet")]);
-    dump(&mut file, &contents, TEST_CRYPT_KEY).unwrap();
+    acd::dump(&mut file, &contents, TEST_CRYPT_KEY).unwrap();
     assert_eq!(EXPECTED_DUMPED_DATA, file.get_ref());
     file.set_position(0);
-    let loaded = load(&mut file, TEST_CRYPT_KEY).unwrap();
+    let loaded = acd::load(&mut file, TEST_CRYPT_KEY).unwrap();
     assert_eq!(contents.len(), loaded.len());
     for (key, val) in contents {
       assert_eq!(val.as_slice(), loaded.get(key).unwrap());

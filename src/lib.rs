@@ -31,10 +31,8 @@ fn u8toa(mut num: u8, dst: &mut [u8]) -> u8 {
 ///
 /// Returns [`None`] if the given path is invalid.
 ///
-/// A valid path must have a file name that is at least 4 bytes long.
-///
 /// If the file name starts with `"data"` (case-insensitive), then the path
-/// must have a parent whose file name also needs to be at least 4 bytes long.
+/// must have a parent.
 #[allow(arithmetic_overflow)]
 pub fn new_crypt_key<P: AsRef<Path>>(path: P) -> Option<String> {
   let path: &Path = path.as_ref();
@@ -46,9 +44,6 @@ pub fn new_crypt_key<P: AsRef<Path>>(path: P) -> Option<String> {
   }
   let name = name.as_encoded_bytes();
   let name_len = name.len();
-  if name_len < 4 {
-    return None;
-  }
   let mut parts = [0u8; 8];
   // 1
   parts[0] = name.iter().sum();
@@ -63,7 +58,7 @@ pub fn new_crypt_key<P: AsRef<Path>>(path: P) -> Option<String> {
   // 3
   parts[2] = {
     let mut n = 0;
-    for i in (1 .. name_len-3).step_by(3) {
+    for i in (1 .. name_len.checked_sub(3).unwrap_or(0)).step_by(3) {
       n *= name[i];
       n = n / (name[i + 1] + 27);
       n -= 27 + name[i - 1];
@@ -81,7 +76,7 @@ pub fn new_crypt_key<P: AsRef<Path>>(path: P) -> Option<String> {
   // 5
   parts[4] = {
     let mut n = 66;
-    for i in (1 .. name_len-4).step_by(4) {
+    for i in (1 .. name_len.checked_sub(4).unwrap_or(0)).step_by(4) {
       n = n * (name[i] + 15) * (name[i-1] + 15) + 22;
     }
     n
@@ -89,7 +84,7 @@ pub fn new_crypt_key<P: AsRef<Path>>(path: P) -> Option<String> {
   // 6
   parts[5] = {
     let mut n = 101;
-    for i in (0 .. name_len-2).step_by(2) {
+    for i in (0 .. name_len.checked_sub(2).unwrap_or(0)).step_by(2) {
       n -= name[i];
     }
     n
@@ -97,7 +92,7 @@ pub fn new_crypt_key<P: AsRef<Path>>(path: P) -> Option<String> {
   // 7
   parts[6] = {
     let mut n = 171;
-    for i in (0 .. name_len-2).step_by(2) {
+    for i in (0 .. name_len.checked_sub(2).unwrap_or(0)).step_by(2) {
       n = n % name[i];
     }
     n
@@ -287,15 +282,15 @@ mod tests {
 
   #[test]
   fn test_crypt_key_generation() {
-    const FILE_TO_KEY: &[(&str, Option<&str>)] = &[
-      (joinpath!("a", "testing"),         Some("254-7-113-249-206-21-55-104")),
-      (joinpath!(".", "bc", "test"),      Some("192-45-0-55-66-241-55-117")),
-      (joinpath!("..", "def", "t"),       None),
-      (joinpath!("..", "def", "tes"),     None),
-      (joinpath!("ghij", "🏎️"),            Some("226-151-245-145-58-247-28-144")),
-      (joinpath!("klmno", "data"),        Some("33-150-122-205-66-141-64-112")),
-      (joinpath!("pqrstu", "data.acd"),   Some("175-71-117-68-22-131-59-118")),
-      (joinpath!("vwxyz", "DAtAbaNAnA$"), Some("88-191-111-161-66-119-53-123")),
+    const FILE_TO_KEY: &[(&str, &str)] = &[
+      (joinpath!("a", "testing"),         "254-7-113-249-206-21-55-104"),
+      (joinpath!(".", "bc", "test"),      "192-45-0-55-66-241-55-117"),
+      (joinpath!("..", "def", "t"),       "116-0-0-131-66-101-171-171"),
+      (joinpath!("..", "def", "tes"),     "76-155-0-171-66-241-55-116"),
+      (joinpath!("ghij", "🏎️"),            "226-151-245-145-58-247-28-144"),
+      (joinpath!("klmno", "data"),        "33-150-122-205-66-141-64-112"),
+      (joinpath!("pqrstu", "data.acd"),   "175-71-117-68-22-131-59-118"),
+      (joinpath!("vwxyz", "DAtAbaNAnA$"), "88-191-111-161-66-119-53-123"),
     ];
     for (path, expected_key) in FILE_TO_KEY {
       print!("path: {:?}, expected: {:?}", path, expected_key);
@@ -306,7 +301,7 @@ mod tests {
       ];
       println!(", got: {:?}", new_keys[0]);
       for new_key in new_keys {
-        assert_eq!(*expected_key, new_key.as_deref());
+        assert_eq!(*expected_key, new_key.unwrap());
       }
     }
   }
@@ -353,7 +348,7 @@ mod tests {
     let loaded = load(&mut file, TEST_CRYPT_KEY).unwrap();
     assert_eq!(contents.len(), loaded.len());
     for (key, val) in contents {
-      assert_eq!(val, loaded.get(key).unwrap());
+      assert_eq!(val.as_slice(), loaded.get(key).unwrap());
     }
   }
 }

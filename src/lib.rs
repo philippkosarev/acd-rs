@@ -27,19 +27,41 @@ fn u8toa(mut num: u8, dst: &mut [u8]) -> u8 {
 }
 
 
-/// Generates an encryption key for a given file.
+/// Generates an acd encryption key for a given file.
 ///
-/// Returns [`None`] if the given path is invalid.
+/// Can fail if the given `path`:
+/// - Does not have a file name (i.e. `"./"` or `"abc/.."`)
+/// - Points to the root directory (i.e. `"/"` or `"C:\"`)
+/// - Has a file name that starts with `"data"` (case-insensitive) and does not
+/// have a parent (i.e. `"./data.acd"`)
 ///
-/// If the file name starts with `"data"` (case-insensitive), then the path
-/// must have a parent.
+/// If you have a relative path, it's good practice to
+/// [`canonicalize`](Path::canonicalize) it before passing it to this function.
 #[allow(arithmetic_overflow)]
-pub fn new_crypt_key<P: AsRef<Path>>(path: P) -> Option<String> {
+pub fn new_crypt_key<P: AsRef<Path>>(path: P) -> io::Result<String> {
   let path: &Path = path.as_ref();
-  let mut name: OsString = path.file_name()?.to_owned();
+  let Some(name) = path.file_name() else {
+    return Err(io::Error::new(
+      io::ErrorKind::InvalidFilename,
+      "Path is missing a file name",
+    ));
+  };
+  let mut name: OsString = name.to_owned();
   name.make_ascii_lowercase();
   if name.starts_with("data") {
-    name = path.parent()?.file_name()?.to_owned();
+    let Some(parent) = path.parent() else {
+      return Err(io::Error::new(
+        io::ErrorKind::InvalidFilename,
+        "Path is missing a parent",
+      ));
+    };
+    name = match parent.file_name() {
+      None => return Err(io::Error::new(
+        io::ErrorKind::InvalidFilename,
+        "Path's parent is missing a file name",
+      )),
+      Some(v) => v.to_owned(),
+    };
     name.make_ascii_lowercase();
   }
   let name = name.as_encoded_bytes();
@@ -119,7 +141,7 @@ pub fn new_crypt_key<P: AsRef<Path>>(path: P) -> Option<String> {
   let crypt_key = unsafe {
     String::from_utf8_unchecked(crypt_key)
   };
-  Some(crypt_key)
+  Ok(crypt_key)
 }
 
 
@@ -138,7 +160,6 @@ macro_rules! do_crypt {
 }
 
 
-/// Encrypts given bytes using the given encryption key.
 fn encrypt(data: &mut Vec<u8>, crypt_key: &str) {
   do_crypt!(data, crypt_key, +);
   let data_len = data.len() * 4;
@@ -151,7 +172,6 @@ fn encrypt(data: &mut Vec<u8>, crypt_key: &str) {
 }
 
 
-/// Decrypts given bytes using the given encryption key.
 fn decrypt(data: &mut Vec<u8>, crypt_key: &str) {
   let data_len = data.len() / 4;
   for i in 1..data_len {
@@ -163,7 +183,9 @@ fn decrypt(data: &mut Vec<u8>, crypt_key: &str) {
 
 
 /// Deserialises a [`HashMap`] to an acd file stream to and encrypts it using
-/// the given `crypt_key`.
+/// the given encryption key.
+///
+/// The encryption key can be generated using the [`new_crypt_key`] function.
 pub fn dump<F, K, V>(
   file: &mut F, contents: &HashMap<K, V>, crypt_key: &str,
 ) -> io::Result<()>
@@ -203,7 +225,9 @@ where
 
 
 /// Deserialises an acd file stream to a [`HashMap`] and decrypts it using the
-/// given `crypt_key`.
+/// given encryption key.
+///
+/// The encryption key can be generated using the [`new_crypt_key`] function.
 pub fn load<F>(file: &mut F, crypt_key: &str) -> io::Result<HashMap<String, Vec<u8>>>
 where
   F: io::Read,

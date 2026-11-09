@@ -2,6 +2,8 @@
 
 use std::ffi::OsString;
 use std::path::Path;
+use std::{fs, io};
+use std::collections::HashMap;
 
 use os_str_bytes::OsStrBytesExt;
 
@@ -128,12 +130,13 @@ pub fn new_crypt_key<P: AsRef<Path>>(path: P) -> Option<String> {
 
 macro_rules! do_crypt {
   ($data:expr, $crypt_key:expr, $op:tt) => {{
-    let data: &mut [u8] = $data.as_mut();
-    let crypt_key: &[u8] = $crypt_key.as_ref();
+    let crypt_key: &[u8] = $crypt_key.as_bytes();
     let crypt_key_len: usize = crypt_key.len();
     let mut n: usize = 0;
-    for i in 0..data.len() {
-      data[i] = data[i] $op crypt_key[n];
+    for byte in $data.iter_mut() {
+      #[allow(arithmetic_overflow)] {
+        *byte = *byte $op crypt_key[n];
+      }
       n = (n + 1) % crypt_key_len;
     }
   }};
@@ -141,16 +144,106 @@ macro_rules! do_crypt {
 
 
 /// Encrypts given bytes using the given encryption key.
-#[allow(arithmetic_overflow)]
-fn encrypt<D: AsMut<[u8]>, K: AsRef<[u8]>>(mut data: D, crypt_key: K) {
+fn encrypt(data: &mut Vec<u8>, crypt_key: &str) {
   do_crypt!(data, crypt_key, +);
+  let data_len = data.len() * 4;
+  data.reserve_exact(data_len);
+  for i in (1 .. data_len).step_by(4) {
+    for _ in 0..3 {
+      data.insert(i, 0);
+    }
+  }
 }
 
 
 /// Decrypts given bytes using the given encryption key.
-#[allow(arithmetic_overflow)]
-fn decrypt<D: AsMut<[u8]>, K: AsRef<[u8]>>(mut data: D, crypt_key: K) {
+fn decrypt(data: &mut Vec<u8>, crypt_key: &str) {
+  let data_len = data.len() / 4;
+  for i in 1..data_len {
+    data[i] = data[i * 4];
+  }
+  data.truncate(data_len);
   do_crypt!(data, crypt_key, -);
+}
+
+
+/// Deserialises a [`HashMap`] to an acd file stream to and encrypts it using
+/// the given `crypt_key`.
+pub fn dump<F, K, V>(
+  file: &mut F, contents: &HashMap<K, V>, crypt_key: &str,
+) -> io::Result<()>
+where
+  F: io::Write,
+  K: AsRef<str>,
+  V: AsRef<[u8]>,
+{
+  for (name, data) in contents {
+    // Writing entry name
+    let name = name.as_ref().as_bytes();
+    let Ok(name_len) = u32::try_from(name.len()) else {
+      return Err(io::Error::new(
+        io::ErrorKind::InvalidInput,
+        "Key in given HashMap is longer than 4294967296 bytes",
+      ));
+    };
+    let name_len = name_len.to_le_bytes();
+    file.write_all(&name_len)?;
+    file.write_all(&name)?;
+    // Writing entry data
+    let data = data.as_ref();
+    let Ok(data_len) = u32::try_from(data.len()) else {
+      return Err(io::Error::new(
+        io::ErrorKind::InvalidInput,
+        "Value in given HashMap is longer than 4294967296 bytes",
+      ));
+    };
+    let data_len = data_len.to_le_bytes();
+    file.write_all(&data_len)?;
+    let mut data = Vec::from(data);
+    encrypt(&mut data, crypt_key.as_ref());
+    file.write_all(&data)?;
+  }
+  Ok(())
+}
+
+
+/// Deserialises an acd file stream to a [`HashMap`] and decrypts it using the
+/// given `crypt_key`.
+pub fn load<F>(file: &mut F, crypt_key: &str) -> io::Result<HashMap<String, Vec<u8>>>
+where
+  F: io::Read,
+{
+  let crypt_key = crypt_key.as_ref();
+  let mut map = HashMap::new();
+  loop {
+    // Reading entry name
+    let mut name_len = [0u8; 4];
+    if let Err(err) = file.read_exact(&mut name_len) {
+      if err.kind() == io::ErrorKind::UnexpectedEof {
+        break;
+      } else {
+        return Err(err);
+      }
+    }
+    let name_len = u32::from_le_bytes(name_len) as usize;
+    let mut name_buf = vec![0u8; name_len];
+    file.read_exact(&mut name_buf)?;
+    let name_string = match String::from_utf8(name_buf) {
+      Ok(v) => v,
+      Err(e) => {
+        return Err(io::Error::new(io::ErrorKind::InvalidData, e));
+      },
+    };
+    // Reading entry data
+    let mut data_len = [0u8; 4];
+    file.read_exact(&mut data_len)?;
+    let data_len = u32::from_le_bytes(data_len) as usize;
+    let mut data_buf = vec![0u8; data_len * 4];
+    file.read_exact(&mut data_buf)?;
+    decrypt(&mut data_buf, crypt_key);
+    map.insert(name_string, data_buf);
+  }
+  Ok(map)
 }
 
 
@@ -158,10 +251,12 @@ fn decrypt<D: AsMut<[u8]>, K: AsRef<[u8]>>(mut data: D, crypt_key: K) {
 mod tests {
   use super::*;
 
-  use std::path::PathBuf;
-  use std::path::MAIN_SEPARATOR_STR as SEP;
+  use std::path::{PathBuf, MAIN_SEPARATOR_STR as SEP};
+  use std::io::Cursor;
 
   use constcat::concat as cat;
+
+  const TEST_CRYPT_KEY: &str = "192-45-0-55-66-241-55-117";
 
   macro_rules! joinpath {
     ($l:expr, $r:expr) => {
@@ -220,21 +315,45 @@ mod tests {
   fn test_encryption_and_decryption() {
     const PLAIN_DATA: &[u8] = b"Lorem ipsum dolor sit amet";
     const ENCRYPTED_DATA: &[u8] = &[
-      125, 168, 164, 146, 161, // Lorem
-      85, // space
-      150, 160, 160, 170, 162, // ipsum
-      77, // space
-      154, 165, 153, 161, 166, // dolor
-      81, // space
-      160, 158, 169, // sit
-      77, // space
-      146, 158, 156, 165 // amet
+      125, 0,0,0, 168, 0,0,0, 164, 0,0,0, 146, 0,0,0, 161, 0,0,0, // Lorem
+      85, 0,0,0, // space
+      150, 0,0,0, 160, 0,0,0, 160, 0,0,0, 170, 0,0,0, 162, 0,0,0, // ipsum
+      77, 0,0,0, // space
+      154, 0,0,0, 165, 0,0,0, 153, 0,0,0, 161, 0,0,0, 166, 0,0,0, // dolor
+      81, 0,0,0, // space
+      160, 0,0,0, 158, 0,0,0, 169, 0,0,0, // sit
+      77, 0,0,0, // space
+      146, 0,0,0, 158, 0,0,0, 156, 0,0,0, 165, 0,0,0, // amet
     ];
     let mut buf = Vec::from(PLAIN_DATA);
-    let crypt_key = new_crypt_key("test").unwrap();
-    encrypt(&mut buf, &crypt_key);
-    assert_eq!(buf, ENCRYPTED_DATA);
-    decrypt(&mut buf, &crypt_key);
-    assert_eq!(buf, PLAIN_DATA);
+    encrypt(&mut buf, TEST_CRYPT_KEY);
+    assert_eq!(ENCRYPTED_DATA, buf);
+    decrypt(&mut buf, TEST_CRYPT_KEY);
+    assert_eq!(PLAIN_DATA, buf);
+  }
+
+  #[test]
+  fn test_dumping_and_loading() {
+    let mut file = Cursor::new(Vec::<u8>::new());
+    const EXPECTED_DUMPED_DATA: &[u8] = &[
+      11, 0,0,0, // name len
+      76, 111, 114, 101, 109, 32, 105, 112, 115, 117, 109, // Lorem ipsum
+      14, 0,0,0, // data len
+      // data:
+      149, 0,0,0, 168, 0,0,0, 158, 0,0,0, 156, 0,0,0, 166, 0,0,0, // dolor
+      85, 0,0,0, // space
+      160, 0,0,0, 153, 0,0,0, 161, 0,0,0, // sit
+      85, 0,0,0, // space
+      150, 0,0,0, 154, 0,0,0, 155, 0,0,0, 170, 0,0,0, // amet
+    ];
+    let contents = HashMap::from([("Lorem ipsum", b"dolor sit amet")]);
+    dump(&mut file, &contents, TEST_CRYPT_KEY).unwrap();
+    assert_eq!(EXPECTED_DUMPED_DATA, file.get_ref());
+    file.set_position(0);
+    let loaded = load(&mut file, TEST_CRYPT_KEY).unwrap();
+    assert_eq!(contents.len(), loaded.len());
+    for (key, val) in contents {
+      assert_eq!(val, loaded.get(key).unwrap());
+    }
   }
 }

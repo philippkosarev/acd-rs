@@ -182,7 +182,7 @@ fn decrypt(data: &mut Vec<u8>, crypt_key: &str) {
 }
 
 
-/// Deserialises a [`HashMap`] to an acd file stream to and encrypts it using
+/// Serialises a [`HashMap`] to an acd file stream to and encrypts it using
 /// the given encryption key.
 ///
 /// The encryption key can be generated using the [`crypt_key`] function.
@@ -263,6 +263,31 @@ where
     map.insert(name_string, data_buf);
   }
   Ok(map)
+}
+
+
+/// [`dump`]s given contents to a file at `path` using an encryption key
+/// generated for `path`.
+pub fn write<P, K, V>(path: P, contents: &HashMap<K, V>) -> io::Result<()>
+where
+  P: AsRef<Path>,
+  K: AsRef<str>,
+  V: AsRef<[u8]>,
+{
+  let path = path.as_ref();
+  let crypt_key = crypt_key(path)?;
+  let mut file = fs::File::create(path)?;
+  dump(&mut file, contents, &crypt_key)
+}
+
+
+/// [`load`]s an acd file at `path` using an encryption key generated for
+/// `path`.
+pub fn read<P: AsRef<Path>>(path: P) -> io::Result<HashMap<String, Vec<u8>>> {
+  let path = path.as_ref();
+  let crypt_key = crypt_key(path)?;
+  let mut file = fs::File::open(path)?;
+  load(&mut file, &crypt_key)
 }
 
 
@@ -375,6 +400,21 @@ mod tests {
     assert_eq!(contents.len(), loaded.len());
     for (key, val) in contents {
       assert_eq!(val.as_slice(), loaded.get(key).unwrap());
+    }
+  }
+
+  #[test]
+  fn test_writing_and_reading() {
+    let mut temp_file = env::temp_dir();
+    temp_file.push("test-data.acd");
+    let contents = HashMap::from([(
+      "Quack quack", "meow bark squeak oink moo neigh cluck"
+    )]);
+    acd::write(&temp_file, &contents).unwrap();
+    let loaded = acd::read(&temp_file).unwrap();
+    assert_eq!(contents.len(), loaded.len());
+    for (key, val) in contents {
+      assert_eq!(val.as_bytes(), loaded.get(key).unwrap());
     }
   }
 }

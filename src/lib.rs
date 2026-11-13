@@ -37,7 +37,6 @@ fn u8toa(mut num: u8, dst: &mut [u8]) -> u8 {
 ///
 /// If you have a relative path, it's good practice to
 /// [`canonicalize`](Path::canonicalize) it before passing it to this function.
-#[allow(arithmetic_overflow)]
 pub fn crypt_key<P: AsRef<Path>>(path: P) -> io::Result<String> {
   let path: &Path = path.as_ref();
   let Some(name) = path.file_name() else {
@@ -66,78 +65,68 @@ pub fn crypt_key<P: AsRef<Path>>(path: P) -> io::Result<String> {
   }
   let name = name.as_encoded_bytes();
   let name_len = name.len();
-  let mut parts = [0u8; 8];
-  // 1
-  parts[0] = name.iter().sum();
-  // 2
-  parts[1] = {
-    let mut n = 0;
-    for i in (0 .. name_len-1).step_by(2) {
-      n = n * name[i] - name[i + 1];
-    }
-    n
-  };
-  // 3
-  parts[2] = {
-    let mut n = 0;
-    for i in (1 .. name_len.checked_sub(3).unwrap_or(0)).step_by(3) {
-      n *= name[i];
-      n = n / (name[i + 1] + 27);
-      n -= 27 + name[i - 1];
-    }
-    n
-  };
-  // 4
-  parts[3] = {
-    let mut n = 131;
-    for i in 1..name_len {
-      n -= name[i];
-    }
-    n
-  };
-  // 5
-  parts[4] = {
-    let mut n = 66;
-    for i in (1 .. name_len.checked_sub(4).unwrap_or(0)).step_by(4) {
-      n = n * (name[i] + 15) * (name[i-1] + 15) + 22;
-    }
-    n
-  };
-  // 6
-  parts[5] = {
-    let mut n = 101;
-    for i in (0 .. name_len.checked_sub(2).unwrap_or(0)).step_by(2) {
-      n -= name[i];
-    }
-    n
-  };
-  // 7
-  parts[6] = {
-    let mut n = 171;
-    for i in (0 .. name_len.checked_sub(2).unwrap_or(0)).step_by(2) {
-      n = n % name[i];
-    }
-    n
-  };
-  // 8
-  parts[7] = {
-    let mut n = 171;
-    for i in 0 .. name_len-1 {
-      n = n / name[i] + name[i + 1];
-    }
-    n
-  };
+  let mut n: u8;
+  let parts: [u8; 8] = [
+    // 1
+    name.iter().fold(0u8, |sum, &n| sum.wrapping_add(n)),
+    // 2
+    { n = 0;
+      for i in (0 .. name_len-1).step_by(2) {
+        n = n.wrapping_mul(name[i]).wrapping_sub(name[i + 1]);
+      }
+      n },
+    // 3
+    { n = 0;
+      for i in (1 .. name_len.saturating_sub(3)).step_by(3) {
+        n = n.wrapping_mul(name[i]);
+        n = n.wrapping_div(name[i + 1].wrapping_add(27));
+        n = n.wrapping_sub(27u8.wrapping_add(name[i - 1]));
+      }
+      n },
+    // 4
+    { n = 131;
+      for i in 1..name_len {
+        n = n.wrapping_sub(name[i]);
+      }
+      n },
+    // 5
+    { n = 66;
+      for i in (1 .. name_len.saturating_sub(4)).step_by(4) {
+        n = n.wrapping_mul(
+          name[i].wrapping_add(15)
+                 .wrapping_mul(name[i-1].wrapping_add(15))
+        ).wrapping_add(22);
+      }
+      n },
+    // 6
+    { n = 101;
+      for i in (0 .. name_len.saturating_sub(2)).step_by(2) {
+        n = n.wrapping_sub(name[i]);
+      }
+      n },
+    // 7
+    { n = 171;
+      for i in (0 .. name_len.saturating_sub(2)).step_by(2) {
+        n = n.wrapping_rem(name[i]);
+      }
+      n },
+    // 8
+    { n = 171;
+      for i in 0 .. name_len-1 {
+        n = n / name[i] + name[i + 1];
+      }
+      n },
+  ];
   // Assemling key
-  const MAX_CRYPT_KEY_LEN: usize = 3 * 8 + 7;
-  let mut crypt_key: Vec<u8> = Vec::with_capacity(MAX_CRYPT_KEY_LEN);
-  let mut repr = [0u8; 3];
+  let mut crypt_key: Vec<u8> = Vec::with_capacity(3 * 8 + 7);
+  let mut buf = [0u8; 3];
   for i in 0 .. parts.len()-1 {
-    let len = u8toa(parts[i], &mut repr) as usize;
-    crypt_key.extend(&repr[..len]);
+    let len = u8toa(parts[i], &mut buf) as usize;
+    crypt_key.extend(&buf[..len]);
     crypt_key.push(b'-');
   }
-  let len = u8toa(parts[parts.len() - 1], &mut repr) as usize;
-  crypt_key.extend(&repr[..len]);
+  let len = u8toa(parts[parts.len() - 1], &mut buf) as usize;
+  crypt_key.extend(&buf[..len]);
   let crypt_key = unsafe {
     String::from_utf8_unchecked(crypt_key)
   };

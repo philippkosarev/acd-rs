@@ -6,6 +6,3 @@ edition = "2024"
 [dependencies]
 os_str_bytes = "7.2.1"
 constcat = "0.6.1"
-
-[profile.dev]
-overflow-checks = false

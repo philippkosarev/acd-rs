@@ -152,12 +152,11 @@ macro_rules! do_crypt {
 fn encrypt(data: &mut Vec<u8>, crypt_key: &str) {
   do_crypt!(data, crypt_key, +);
   let data_len = data.len() * 4;
-  data.reserve_exact(data_len);
-  for i in (1 .. data_len).step_by(4) {
-    for _ in 0..3 {
-      data.insert(i, 0);
-    }
+  let mut buf = vec![0u8; data_len];
+  for (i, byte) in data.into_iter().enumerate() {
+    buf[i * 4] = *byte;
   }
+  *data = buf;
 }
 
 

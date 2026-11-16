@@ -35,8 +35,8 @@ fn u8toa(mut num: u8, dst: &mut [u8]) -> u8 {
 /// - Has a file name that starts with `"data"` (case-insensitive) and does not
 /// have a parent (i.e. `"./data.acd"`)
 ///
-/// If you have a relative path, it's good practice to
-/// [`canonicalize`](Path::canonicalize) it before passing it to this function.
+/// If you have a relative path, it's good practice to make it
+/// [`absolute`](std::path::absolute) before passing it to this function.
 pub fn crypt_key<P: AsRef<Path>>(path: P) -> io::Result<String> {
   let path: &Path = path.as_ref();
   let Some(name) = path.file_name() else {
@@ -170,19 +170,18 @@ fn decrypt(data: &mut Vec<u8>, crypt_key: &str) {
 }
 
 
-/// Serialises a [`HashMap`] to an acd file stream to and encrypts it using
-/// the given encryption key.
-///
-/// The encryption key can be generated using the [`crypt_key`] function.
-pub fn dump<F, K, V>(
-  file: &mut F, contents: &HashMap<K, V>, crypt_key: &str,
+/// Serialises a sequence of `(&str, &[u8])` to an encrypted acd file stream.
+pub fn dump<F, C, CK, CV, K>(
+  file: &mut F, contents: C, crypt_key: K,
 ) -> io::Result<()>
 where
   F: io::Write,
+  C: IntoIterator<Item = (CK, CV)>,
+  CK: AsRef<str>,
+  CV: AsRef<[u8]>,
   K: AsRef<str>,
-  V: AsRef<[u8]>,
 {
-  for (name, data) in contents {
+  for (name, data) in contents.into_iter() {
     // Writing entry name
     let name = name.as_ref().as_bytes();
     let Ok(name_len) = u32::try_from(name.len()) else {
@@ -212,13 +211,13 @@ where
 }
 
 
-/// Deserialises an acd file stream to a [`HashMap`] and decrypts it using the
-/// given encryption key.
-///
-/// The encryption key can be generated using the [`crypt_key`] function.
-pub fn load<F>(file: &mut F, crypt_key: &str) -> io::Result<HashMap<String, Vec<u8>>>
+/// Deserialises an encrypted acd file stream to a [`HashMap`].
+pub fn load<F, K>(
+  file: &mut F, crypt_key: K,
+) -> io::Result<HashMap<String, Vec<u8>>>
 where
   F: io::Read,
+  K: AsRef<str>,
 {
   let crypt_key = crypt_key.as_ref();
   let mut map = HashMap::new();
@@ -256,11 +255,12 @@ where
 
 /// [`dump`]s given contents to a file at `path` using an encryption key
 /// generated for `path`.
-pub fn write<P, K, V>(path: P, contents: &HashMap<K, V>) -> io::Result<()>
+pub fn write<P, C, CK, CV>(path: P, contents: C) -> io::Result<()>
 where
   P: AsRef<Path>,
-  K: AsRef<str>,
-  V: AsRef<[u8]>,
+  C: IntoIterator<Item = (CK, CV)>,
+  CK: AsRef<str>,
+  CV: AsRef<[u8]>,
 {
   let path = path.as_ref();
   let crypt_key = crypt_key(path)?;

@@ -253,29 +253,32 @@ where
 }
 
 
-/// [`dump`]s given contents to a file at `path` using an encryption key
-/// generated for `path`.
-pub fn write<P, C, CK, CV>(path: P, contents: C) -> io::Result<()>
+/// [`dump`]s a sequence of `(&str, &[u8])` to an encrypted acd file at `path`.
+pub fn write<P, C, CK, CV, K>(
+  path: P, contents: C, crypt_key: K,
+) -> io::Result<()>
 where
   P: AsRef<Path>,
   C: IntoIterator<Item = (CK, CV)>,
   CK: AsRef<str>,
   CV: AsRef<[u8]>,
+  K: AsRef<str>,
 {
-  let path = path.as_ref();
-  let crypt_key = crypt_key(path)?;
-  let mut file = fs::File::create(path)?;
-  dump(&mut file, contents, &crypt_key)
+  let mut file = fs::File::create(path.as_ref())?;
+  dump(&mut file, contents, crypt_key.as_ref())
 }
 
 
-/// [`load`]s an acd file at `path` using an encryption key generated for
-/// `path`.
-pub fn read<P: AsRef<Path>>(path: P) -> io::Result<HashMap<String, Vec<u8>>> {
-  let path = path.as_ref();
-  let crypt_key = crypt_key(path)?;
-  let mut file = fs::File::open(path)?;
-  load(&mut file, &crypt_key)
+/// [`load`]s an encrypted acd file at `path` to a [`HashMap`].
+pub fn read<P, K>(
+  path: P, crypt_key: K,
+) -> io::Result<HashMap<String, Vec<u8>>>
+where
+  P: AsRef<Path>,
+  K: AsRef<str>,
+{
+  let mut file = fs::File::open(path.as_ref())?;
+  load(&mut file, crypt_key.as_ref())
 }
 
 
@@ -395,11 +398,12 @@ mod tests {
   fn test_writing_and_reading() {
     let mut temp_file = env::temp_dir();
     temp_file.push("test-data.acd");
+    let crypt_key = acd::crypt_key(&temp_file).unwrap();
     let contents = HashMap::from([(
       "Quack quack", "meow bark squeak oink moo neigh cluck"
     )]);
-    acd::write(&temp_file, &contents).unwrap();
-    let loaded = acd::read(&temp_file).unwrap();
+    acd::write(&temp_file, &contents, &crypt_key).unwrap();
+    let loaded = acd::read(&temp_file, &crypt_key).unwrap();
     assert_eq!(contents.len(), loaded.len());
     for (key, val) in contents {
       assert_eq!(val.as_bytes(), loaded.get(key).unwrap());

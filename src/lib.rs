@@ -1,4 +1,34 @@
-//! TODO: crate description.
+//! Library for reading and writing Assetto Corsa Data (.acd) files.
+
+//! # Quickstart
+
+//! ```
+//! use std::collections::HashMap;
+//! use acd;
+//!
+//! let file = "example.acd";
+//! let crypt_key: String = acd::crypt_key(file).unwrap();
+//!
+//! // Writing a file
+//! # std::env::set_current_dir(std::env::temp_dir());
+//! let contents = [("Name of the entry", "Data inside the entry")];
+//! acd::write(file, contents, &crypt_key).unwrap();
+//!
+//! // Reading a file
+//! let contents: HashMap<String, Vec<u8>> = acd::read(file, &crypt_key).unwrap();
+//! ```
+
+//! # Caveats
+
+//! - The encryption key for an acd file is generated based on the name of the
+//!   file or, if the file's name starts with `"data"` (case-insensitive), on
+//!   the name of the directory. This means that renaming or moving an acd file
+//!   might make it impossible to decrypt, unless you know the original name.
+
+//! - Most acd files do not have a signature, so it's usually impossible to
+//!   check whether a given file is actualy an acd file without attempting to
+//!   read it.
+
 
 use std::ffi::OsString;
 use std::path::Path;
@@ -8,8 +38,8 @@ use std::collections::HashMap;
 use os_str_bytes::OsStrBytesExt;
 
 
-/// Writes the base-10 representation of a u8 to dst and returns how many
-/// bytes were written to dst.
+/// Writes the base-10 representation of a u8 to `dst` and returns how many
+/// bytes were written.
 fn u8toa(mut num: u8, dst: &mut [u8]) -> u8 {
   if num == 0 {
     dst[0] = b'0';
@@ -170,7 +200,7 @@ fn decrypt(data: &mut Vec<u8>, crypt_key: &str) {
 }
 
 
-/// Serialises a sequence of `(&str, &[u8])` to an encrypted acd file stream.
+/// Serialises a sequence of `(&str, &[u8])` to an acd file stream.
 pub fn dump<F, C, CK, CV, K>(
   file: &mut F, contents: C, crypt_key: K,
 ) -> io::Result<()>
@@ -211,7 +241,7 @@ where
 }
 
 
-/// Deserialises an encrypted acd file stream to a [`HashMap`].
+/// Deserialises an acd file stream to a [`HashMap`].
 pub fn load<F, K>(
   file: &mut F, crypt_key: K,
 ) -> io::Result<HashMap<String, Vec<u8>>>
@@ -253,7 +283,7 @@ where
 }
 
 
-/// [`dump`]s a sequence of `(&str, &[u8])` to an encrypted acd file at `path`.
+/// Serialises a sequence of `(&str, &[u8])` to an acd file at `path`.
 pub fn write<P, C, CK, CV, K>(
   path: P, contents: C, crypt_key: K,
 ) -> io::Result<()>
@@ -269,7 +299,7 @@ where
 }
 
 
-/// [`load`]s an encrypted acd file at `path` to a [`HashMap`].
+/// Deserialises an acd file at `path` to a [`HashMap`].
 pub fn read<P, K>(
   path: P, crypt_key: K,
 ) -> io::Result<HashMap<String, Vec<u8>>>

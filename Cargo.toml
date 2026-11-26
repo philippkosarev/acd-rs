@@ -1,7 +1,19 @@
 [package]
 name = "acd"
+description = "Library for reading and writing Assetto Corsa Data (.acd) files."
+
+categories = ["parsing"]
+keywords = ["assettocorsa"]
+
+license = "GPL-2.0-only"
+
+# homepage = ""
+# repository = ""
+# documentation = ""
+
 version = "0.0.1"
 edition = "2024"
+rust-version = "1.87.0"
 
 [dependencies]
 os_str_bytes = "7.2.1"

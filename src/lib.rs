@@ -1,12 +1,12 @@
 //! Library for reading and writing Assetto Corsa Data (.acd) files.
-
+//!
 //! # Quickstart
-
+//!
 //! ```
 //! use std::collections::HashMap;
 //! use acd;
 //!
-//! let file = "example.acd";
+//! let file = "data.acd";
 //! let crypt_key: String = acd::crypt_key(file).unwrap();
 //!
 //! // Writing a file
@@ -17,21 +17,21 @@
 //! // Reading a file
 //! let contents: HashMap<String, Vec<u8>> = acd::read(file, &crypt_key).unwrap();
 //! ```
-
+//!
 //! # Caveats
-
+//!
 //! - The encryption key for an acd file is generated based on the name of the
 //!   file or, if the file's name starts with `"data"` (case-insensitive), on
 //!   the name of the directory. This means that renaming or moving an acd file
 //!   might make it impossible to decrypt, unless you know the original name.
-
+//!
 //! - Most acd files do not have a signature, so it's usually impossible to
 //!   check whether a given file is actualy an acd file without attempting to
 //!   read it.
 
 
 use std::ffi::OsString;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::{fs, io};
 use std::collections::HashMap;
 
@@ -57,43 +57,87 @@ fn u8toa(mut num: u8, dst: &mut [u8]) -> u8 {
 }
 
 
-/// Generates an acd encryption key for a given file.
+/// Returns the normalised form of a given path.
 ///
-/// Can fail if the given `path`:
-/// - Does not have a file name (i.e. `"./"` or `"abc/.."`)
-/// - Points to the root directory (i.e. `"/"` or `"C:\"`)
-/// - Has a file name that starts with `"data"` (case-insensitive) and does not
-/// have a parent (i.e. `"./data.acd"`)
-///
-/// If you have a relative path, it's good practice to make it
-/// [`absolute`](std::path::absolute) before passing it to this function.
-pub fn crypt_key<P: AsRef<Path>>(path: P) -> io::Result<String> {
+/// # Errors
+/// This function will return an error in the following situations, but is not
+/// limited to just these cases:
+/// - If `path` is syntactically invalid; in particular, if it is empty.
+/// - If getting the [current directory](std::env::current_dir) fails.
+fn normalise_path<P: AsRef<Path>>(path: P) -> io::Result<PathBuf> {
   let path: &Path = path.as_ref();
+  let mut path: PathBuf = match path.has_root() {
+    true => path.to_owned(),
+    false => std::path::absolute(path)?,
+  };
+  let mut opt_names: Vec<Option<OsString>> = Vec::new();
+  loop {
+    if let Ok(canonical) = path.canonicalize() {
+      path = canonical;
+      break;
+    }
+    let opt_name: Option<OsString> = path.file_name().map(|s| s.to_owned());
+    if path.pop() {
+      opt_names.push(opt_name);
+    } else {
+      break;
+    }
+  }
+  for opt_name in opt_names.iter().rev() {
+    if let Some(name) = opt_name {
+      path.push(name);
+    } else {
+      path.pop();
+    }
+  }
+  Ok(path)
+}
+
+
+/// Returns the relevant path component from which the acd encryption key
+/// should be generated.
+///
+/// # Errors
+/// This function will return an error in the following situations, but is not
+/// limited to just these cases:
+/// - If `path` is syntactically invalid; in particular, if it is empty.
+/// - If getting the [current directory](std::env::current_dir) fails.
+fn path_component_for_crypt_key<P: AsRef<Path>>(path: P) -> io::Result<OsString> {
+  let path: PathBuf = normalise_path(path.as_ref())?;
   let Some(name) = path.file_name() else {
-    return Err(io::Error::new(
-      io::ErrorKind::InvalidFilename,
-      "Path is missing a file name",
-    ));
+    // After normalise_path, this branch should only be reached if the path
+    // leads to the root directory, so we can just return "/" (or "C:\")
+    return Ok(path.into_os_string());
   };
   let mut name: OsString = name.to_owned();
   name.make_ascii_lowercase();
-  if name.starts_with("data") {
-    let Some(parent) = path.parent() else {
-      return Err(io::Error::new(
-        io::ErrorKind::InvalidFilename,
-        "Path is missing a parent",
-      ));
-    };
-    name = match parent.file_name() {
-      None => return Err(io::Error::new(
-        io::ErrorKind::InvalidFilename,
-        "Path's parent is missing a file name",
-      )),
-      Some(v) => v.to_owned(),
-    };
-    name.make_ascii_lowercase();
+  if !name.starts_with("data") {
+    return Ok(name);
   }
-  let name = name.as_encoded_bytes();
+  let Some(parent) = path.parent() else {
+    return Ok(name);
+  };
+  let Some(parent_name) = parent.file_name() else {
+    return Ok(name);
+  };
+  let mut parent_name: OsString = parent_name.to_owned();
+  parent_name.make_ascii_lowercase();
+  Ok(parent_name)
+}
+
+
+/// Creates a new encryption key for an acd file.
+///
+/// This function accesses the filesystem to get the normalised form of the
+/// given path.
+///
+/// # Errors
+/// This function will return an error in the following situations, but is not
+/// limited to just these cases:
+/// - If `path` is syntactically invalid; in particular, if it is empty.
+/// - If getting the [current directory](std::env::current_dir) fails.
+pub fn crypt_key<P: AsRef<Path>>(path: P) -> io::Result<String> {
+  let name = path_component_for_crypt_key(path.as_ref())?.into_encoded_bytes();
   let name_len = name.len();
   let mut n: u8;
   let parts: [u8; 8] = [
@@ -315,22 +359,20 @@ where
 #[cfg(test)]
 mod tests {
   use std::env;
-  use std::path::{Path, PathBuf, MAIN_SEPARATOR_STR as SEP};
+  use std::path::{Path, PathBuf};
   use std::collections::HashMap;
   use std::io::Cursor;
-
-  use constcat::concat as cat;
 
   use super as acd;
 
   const TEST_CRYPT_KEY: &str = "192-45-0-55-66-241-55-117";
 
   macro_rules! joinpath {
-    ($l:expr, $r:expr) => {
-      cat!($l, SEP, $r)
+    ($lhs:expr, $rhs:expr) => {
+      constcat::concat!($lhs, std::path::MAIN_SEPARATOR_STR, $rhs)
     };
-    ($l:expr, $r:expr, $($m:expr)*) => {
-      joinpath!(joinpath!($l, $r), $($m)*)
+    ($lhs:expr, $rhs:expr, $($m:expr)*) => {
+      joinpath!(joinpath!($lhs, $rhs), $($m)*)
     };
   }
 

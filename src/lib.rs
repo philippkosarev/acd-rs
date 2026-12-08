@@ -209,25 +209,22 @@ pub fn crypt_key<P: AsRef<Path>>(path: P) -> io::Result<String> {
 
 
 macro_rules! do_crypt {
-  ($data:expr, $crypt_key:expr, $op:tt) => {{
+  ($data:expr, $crypt_key:expr, $method:tt) => {{
     let crypt_key: &[u8] = $crypt_key.as_bytes();
     let crypt_key_len: usize = crypt_key.len();
     let mut n: usize = 0;
     for byte in $data.iter_mut() {
-      #[allow(arithmetic_overflow)] {
-        *byte = *byte $op crypt_key[n];
-      }
-      n = (n + 1) % crypt_key_len;
+      *byte = byte.$method(crypt_key[n]);
+      n = n.saturating_add(1) % crypt_key_len;
     }
   }};
 }
 
 
 fn encrypt(data: &mut Vec<u8>, crypt_key: &str) {
-  do_crypt!(data, crypt_key, +);
-  let data_len = data.len() * 4;
-  let mut buf = vec![0u8; data_len];
-  for (i, byte) in data.into_iter().enumerate() {
+  do_crypt!(data, crypt_key, wrapping_add);
+  let mut buf = vec![0u8; data.len() * 4];
+  for (i, byte) in data.iter_mut().enumerate() {
     buf[i * 4] = *byte;
   }
   *data = buf;
@@ -240,7 +237,7 @@ fn decrypt(data: &mut Vec<u8>, crypt_key: &str) {
     data[i] = data[i * 4];
   }
   data.truncate(data_len);
-  do_crypt!(data, crypt_key, -);
+  do_crypt!(data, crypt_key, wrapping_sub);
 }
 
 

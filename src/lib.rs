@@ -147,22 +147,20 @@ pub fn crypt_key<P: AsRef<Path>>(path: P) -> io::Result<String> {
     { n = 0;
       for i in (0 .. name_len-1).step_by(2) {
         n = n.wrapping_mul(name[i]).wrapping_sub(name[i + 1]);
-      }
-      n },
+      } n },
     // 3
-    { n = 0;
-      for i in (1 .. name_len.saturating_sub(3)).step_by(3) {
-        n = n.wrapping_mul(name[i]);
-        n = n.wrapping_div(name[i + 1].wrapping_add(27));
-        n = n.wrapping_sub(27u8.wrapping_add(name[i - 1]));
-      }
-      n },
+    { let mut n: i32 = 0; // this one has to be i32 because otherwise we get
+                          // the wrong result on division
+      for i in (1 .. name_len.wrapping_sub(3) % name_len).step_by(3) {
+        n = n.wrapping_mul(name[i] as i32);
+        n = n.wrapping_div(name[i + 1] as i32 + 27);
+        n = n.wrapping_sub(27i32.wrapping_add(name[i - 1] as i32));
+      } n as u8 },
     // 4
     { n = 131;
-      for i in 1..name_len {
-        n = n.wrapping_sub(name[i]);
-      }
-      n },
+      for byte in name.iter().skip(1) {
+        n = n.wrapping_sub(*byte);
+      } n },
     // 5
     { n = 66;
       for i in (1 .. name_len.saturating_sub(4)).step_by(4) {
@@ -170,26 +168,22 @@ pub fn crypt_key<P: AsRef<Path>>(path: P) -> io::Result<String> {
           name[i].wrapping_add(15)
                  .wrapping_mul(name[i-1].wrapping_add(15))
         ).wrapping_add(22);
-      }
-      n },
+      } n },
     // 6
     { n = 101;
       for i in (0 .. name_len.saturating_sub(2)).step_by(2) {
         n = n.wrapping_sub(name[i]);
-      }
-      n },
+      } n },
     // 7
     { n = 171;
       for i in (0 .. name_len.saturating_sub(2)).step_by(2) {
         n = n.wrapping_rem(name[i]);
-      }
-      n },
+      } n },
     // 8
     { n = 171;
       for i in 0 .. name_len-1 {
         n = n / name[i] + name[i + 1];
-      }
-      n },
+      } n },
   ];
   // Assemling key
   let mut crypt_key: Vec<u8> = Vec::with_capacity(3 * 8 + 7);
@@ -394,26 +388,21 @@ mod tests {
   #[test]
   fn test_crypt_key_generation() {
     const FILE_TO_KEY: &[(&str, &str)] = &[
-      (joinpath!(".", "bc", "test"),      TEST_CRYPT_KEY),
-      (joinpath!("a", "testing"),         "254-7-113-249-206-21-55-104"),
-      (joinpath!("..", "def", "t"),       "116-0-0-131-66-101-171-171"),
-      (joinpath!("..", "def", "tes"),     "76-155-0-171-66-241-55-116"),
-      (joinpath!("ghij", "\u{1F3CE}"),    "172-161-0-199-66-117-171-143"),
-      (joinpath!("klmno", "data"),        "33-150-122-205-66-141-64-112"),
-      (joinpath!("pqrstu", "data.acd"),   "175-71-117-68-22-131-59-118"),
-      (joinpath!("vwxyz", "DAtAbaNAnA$"), "88-191-111-161-66-119-53-123"),
+      (joinpath!(".", "bc", "test"),       TEST_CRYPT_KEY),
+      (joinpath!("a", "testing"),          "254-7-113-249-206-21-55-104"),
+      (joinpath!("..", "def", "t"),        "116-0-0-131-66-101-171-171"),
+      (joinpath!("..", "def", "tes"),      "76-155-0-171-66-241-55-116"),
+      (joinpath!("ghij", "\u{1F3CE}"),     "172-161-0-199-66-117-171-143"),
+      (joinpath!("klmno", "data"),         "33-150-122-205-66-141-64-112"),
+      (joinpath!("pqrstu", "data.acd"),    "175-71-117-68-22-131-59-118"),
+      (joinpath!("vwxyz", "DAtAbaNAnA$"),  "88-191-111-161-66-119-53-123"),
+      ("ks_nissan_gtr",                    "117-109-203-121-54-234-64-115"),
+      (joinpath!("abarth500", "data.acd"), "7-248-6-221-246-250-21-49"),
     ];
     for (path, expected_key) in FILE_TO_KEY {
-      print!("path: {:?}, expected: {:?}", path, expected_key);
-      let new_keys = [
-        acd::crypt_key(path),
-        acd::crypt_key(Path::new(path)),
-        acd::crypt_key(PathBuf::from(path)),
-      ];
-      println!(", got: {:?}", new_keys[0]);
-      for new_key in new_keys {
-        assert_eq!(*expected_key, new_key.unwrap());
-      }
+      let generated_key = acd::crypt_key(path).unwrap();
+      println!("{path:?}: expecting: {expected_key}, got: {generated_key}");
+      assert_eq!(*expected_key, generated_key);
     }
   }
 

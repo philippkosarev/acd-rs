@@ -3,19 +3,20 @@
 //! # Quickstart
 //!
 //! ```
-//! use std::collections::HashMap;
 //! use acd;
 //!
-//! let file = "data.acd";
+//! let file: &str = "data.acd";
 //! let crypt_key: String = acd::crypt_key(file).unwrap();
 //!
 //! // Writing a file
 //! # std::env::set_current_dir(std::env::temp_dir());
-//! let contents = [("Name of the entry", "Data inside the entry")];
-//! acd::write(file, contents, &crypt_key).unwrap();
+//! let entries: &[(&str, &str)] = &[
+//!   ("filename.txt", "Some text inside filename.txt, inside data.acd"),
+//! ];
+//! acd::write(file, entries, &crypt_key).unwrap();
 //!
 //! // Reading a file
-//! let contents: HashMap<String, Vec<u8>> = acd::read(file, &crypt_key).unwrap();
+//! let entries: Vec<(String, Vec<u8>)> = acd::read(file, &crypt_key).unwrap();
 //! ```
 //!
 //! # Caveats
@@ -32,8 +33,8 @@
 
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
-use std::{fs, io};
-use std::collections::HashMap;
+use std::fs::File;
+use std::io;
 
 use os_str_bytes::OsStrBytesExt;
 
@@ -235,61 +236,70 @@ fn decrypt(data: &mut Vec<u8>, crypt_key: &str) {
 }
 
 
-/// Serialises a sequence of `(&str, &[u8])` to an acd file stream.
-pub fn dump<F, C, CK, CV, K>(
-  file: &mut F, contents: C, crypt_key: K,
+/// Serialises a sequence of [`tuple`]s containing a name and some data
+/// associated with that name `(&str, &[u8])` to an acd file stream.
+///
+/// # Errors
+/// This function will return an error in the following situations:
+/// - If [writing](io::Write::write_all) to the file stream fails.
+/// - If an entry's name or data is longer than [`u32::MAX`] bytes. This is a
+///   limitation of the file format.
+pub fn dump<'a, F, C, CK, CV, K>(
+  stream: &mut F,
+  entries: C,
+  crypt_key: K,
 ) -> io::Result<()>
 where
   F: io::Write,
-  C: IntoIterator<Item = (CK, CV)>,
-  CK: AsRef<str>,
-  CV: AsRef<[u8]>,
+  C: IntoIterator<Item = &'a (CK, CV)>,
+  CK: AsRef<str> + 'a,
+  CV: AsRef<[u8]> + 'a,
   K: AsRef<str>,
 {
-  for (name, data) in contents.into_iter() {
+  for (name, data) in entries.into_iter() {
     // Writing entry name
     let name = name.as_ref().as_bytes();
     let Ok(name_len) = u32::try_from(name.len()) else {
       return Err(io::Error::new(
         io::ErrorKind::InvalidInput,
-        "Key in given HashMap is longer than 4294967296 bytes",
+        "Entry name is longer than 4294967295 bytes",
       ));
     };
     let name_len = name_len.to_le_bytes();
-    file.write_all(&name_len)?;
-    file.write_all(&name)?;
+    stream.write_all(&name_len)?;
+    stream.write_all(name)?;
     // Writing entry data
     let data = data.as_ref();
     let Ok(data_len) = u32::try_from(data.len()) else {
       return Err(io::Error::new(
         io::ErrorKind::InvalidInput,
-        "Value in given HashMap is longer than 4294967296 bytes",
+        "Entry data is longer than 4294967295 bytes",
       ));
     };
     let data_len = data_len.to_le_bytes();
-    file.write_all(&data_len)?;
+    stream.write_all(&data_len)?;
     let mut data = Vec::from(data);
     encrypt(&mut data, crypt_key.as_ref());
-    file.write_all(&data)?;
+    stream.write_all(&data)?;
   }
   Ok(())
 }
 
 
-/// Deserialises an acd file stream to a [`HashMap`].
+/// Deserialises an acd file stream.
 pub fn load<F, K>(
-  file: &mut F, crypt_key: K,
-) -> io::Result<HashMap<String, Vec<u8>>>
+  stream: &mut F, crypt_key: K,
+) -> io::Result<Vec<(String, Vec<u8>)>>
 where
   F: io::Read,
   K: AsRef<str>,
 {
   let crypt_key = crypt_key.as_ref();
-  let mut map = HashMap::new();
+  let mut entries = Vec::new();
   loop {
     // Reading entry name
     let mut name_len = [0u8; 4];
-    if let Err(err) = file.read_exact(&mut name_len) {
+    if let Err(err) = stream.read_exact(&mut name_len) {
       if err.kind() == io::ErrorKind::UnexpectedEof {
         break;
       } else {
@@ -298,7 +308,7 @@ where
     }
     let name_len = u32::from_le_bytes(name_len) as usize;
     let mut name_buf = vec![0u8; name_len];
-    file.read_exact(&mut name_buf)?;
+    stream.read_exact(&mut name_buf)?;
     let name_string = match String::from_utf8(name_buf) {
       Ok(v) => v,
       Err(e) => {
@@ -307,42 +317,48 @@ where
     };
     // Reading entry data
     let mut data_len = [0u8; 4];
-    file.read_exact(&mut data_len)?;
+    stream.read_exact(&mut data_len)?;
     let data_len = u32::from_le_bytes(data_len) as usize;
     let mut data_buf = vec![0u8; data_len * 4];
-    file.read_exact(&mut data_buf)?;
+    stream.read_exact(&mut data_buf)?;
     decrypt(&mut data_buf, crypt_key);
-    map.insert(name_string, data_buf);
+    entries.push((name_string, data_buf));
   }
-  Ok(map)
+  Ok(entries)
 }
 
 
-/// Serialises a sequence of `(&str, &[u8])` to an acd file at `path`.
-pub fn write<P, C, CK, CV, K>(
-  path: P, contents: C, crypt_key: K,
+/// Serialises a sequence of [`tuple`]s containing a name and some data
+/// associated with that name `(&str, &[u8])` to an acd file stream.
+///
+/// # Errors
+/// This function will return an error in the following situations:
+/// - If [creating](File::create) the file fails.
+/// - If [`dump`]ing to the created file fails.
+pub fn write<'a, P, C, CK, CV, K>(
+  path: P, entries: C, crypt_key: K,
 ) -> io::Result<()>
 where
   P: AsRef<Path>,
-  C: IntoIterator<Item = (CK, CV)>,
-  CK: AsRef<str>,
-  CV: AsRef<[u8]>,
+  C: IntoIterator<Item = &'a (CK, CV)>,
+  CK: AsRef<str> + 'a,
+  CV: AsRef<[u8]> + 'a,
   K: AsRef<str>,
 {
-  let mut file = fs::File::create(path.as_ref())?;
-  dump(&mut file, contents, crypt_key.as_ref())
+  let mut file = File::create(path.as_ref())?;
+  dump(&mut file, entries, crypt_key.as_ref())
 }
 
 
-/// Deserialises an acd file at `path` to a [`HashMap`].
+/// Deserialises an acd file at `path`.
 pub fn read<P, K>(
   path: P, crypt_key: K,
-) -> io::Result<HashMap<String, Vec<u8>>>
+) -> io::Result<Vec<(String, Vec<u8>)>>
 where
   P: AsRef<Path>,
   K: AsRef<str>,
 {
-  let mut file = fs::File::open(path.as_ref())?;
+  let mut file = File::open(path.as_ref())?;
   load(&mut file, crypt_key.as_ref())
 }
 
@@ -350,8 +366,7 @@ where
 #[cfg(test)]
 mod tests {
   use std::env;
-  use std::path::{Path, PathBuf};
-  use std::collections::HashMap;
+  use std::path::PathBuf;
   use std::io::Cursor;
 
   use super as acd;
@@ -429,42 +444,43 @@ mod tests {
 
   #[test]
   fn test_dumping_and_loading() {
-    let mut file = Cursor::new(Vec::<u8>::new());
+    const PLAIN_DATA: &[(&str, &[u8])] = &[("Lorem ipsum", b"dolor sit amet")];
     const EXPECTED_DUMPED_DATA: &[u8] = &[
       11, 0,0,0, // name len
       76, 111, 114, 101, 109, 32, 105, 112, 115, 117, 109, // Lorem ipsum
       14, 0,0,0, // data len
-      // data:
       149, 0,0,0, 168, 0,0,0, 158, 0,0,0, 156, 0,0,0, 166, 0,0,0, // dolor
       85, 0,0,0, // space
       160, 0,0,0, 153, 0,0,0, 161, 0,0,0, // sit
       85, 0,0,0, // space
       150, 0,0,0, 154, 0,0,0, 155, 0,0,0, 170, 0,0,0, // amet
     ];
-    let contents = HashMap::from([("Lorem ipsum", b"dolor sit amet")]);
-    acd::dump(&mut file, &contents, TEST_CRYPT_KEY).unwrap();
+    let mut file = Cursor::new(Vec::<u8>::new());
+    acd::dump(&mut file, PLAIN_DATA, TEST_CRYPT_KEY).unwrap();
     assert_eq!(EXPECTED_DUMPED_DATA, file.get_ref());
     file.set_position(0);
     let loaded = acd::load(&mut file, TEST_CRYPT_KEY).unwrap();
-    assert_eq!(contents.len(), loaded.len());
-    for (key, val) in contents {
-      assert_eq!(val.as_slice(), loaded.get(key).unwrap());
+    assert_eq!(PLAIN_DATA.len(), loaded.len());
+    for i in 0 .. loaded.len() {
+      assert_eq!(loaded[i].0, PLAIN_DATA[i].0);
+      assert_eq!(loaded[i].1, PLAIN_DATA[i].1);
     }
   }
 
   #[test]
   fn test_writing_and_reading() {
-    let mut temp_file = env::temp_dir();
+    let mut temp_file: PathBuf = env::temp_dir();
     temp_file.push("test-data.acd");
-    let crypt_key = acd::crypt_key(&temp_file).unwrap();
-    let contents = HashMap::from([(
-      "Quack quack", "meow bark squeak oink moo neigh cluck"
+    let crypt_key: String = acd::crypt_key(&temp_file).unwrap();
+    let entries = Vec::from([(
+      "Quack quack", b"meow bark squeak oink moo neigh cluck"
     )]);
-    acd::write(&temp_file, &contents, &crypt_key).unwrap();
+    acd::write(&temp_file, &entries, &crypt_key).unwrap();
     let loaded = acd::read(&temp_file, &crypt_key).unwrap();
-    assert_eq!(contents.len(), loaded.len());
-    for (key, val) in contents {
-      assert_eq!(val.as_bytes(), loaded.get(key).unwrap());
+    assert_eq!(entries.len(), loaded.len());
+    for i in 0 .. entries.len() {
+      assert_eq!(loaded[i].0, entries[i].0);
+      assert_eq!(loaded[i].1, entries[i].1);
     }
   }
 }

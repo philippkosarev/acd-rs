@@ -286,7 +286,13 @@ where
 }
 
 
-/// Deserialises an acd file stream.
+/// Deserialises an acd file stream to a [`Vec`] of [`tuple`]s containing a
+/// name and some data associated with that name `(&str, &[u8])`.
+///
+/// # Errors
+/// This function will return an error in the following situations:
+/// - If [reading](io::Read::read_exact) the file stream fails.
+/// - If an entry's name is not valid utf-8.
 pub fn load<F, K>(
   stream: &mut F, crypt_key: K,
 ) -> io::Result<Vec<(String, Vec<u8>)>>
@@ -311,8 +317,11 @@ where
     stream.read_exact(&mut name_buf)?;
     let name_string = match String::from_utf8(name_buf) {
       Ok(v) => v,
-      Err(e) => {
-        return Err(io::Error::new(io::ErrorKind::InvalidData, e));
+      Err(_) => {
+        return Err(io::Error::new(
+          io::ErrorKind::InvalidData,
+          "Entry's name is not valid utf-8",
+        ));
       },
     };
     // Reading entry data
@@ -350,7 +359,13 @@ where
 }
 
 
-/// Deserialises an acd file at `path`.
+/// Deserialises an acd file to a [`Vec`] of [`tuple`]s containing a name and
+/// some data associated with that name `(&str, &[u8])`.
+///
+/// # Errors
+/// This function will return an error in the following situations:
+/// - If [opening](File::open) the file stream fails.
+/// - If [loading](load) the opened file stream fails.
 pub fn read<P, K>(
   path: P, crypt_key: K,
 ) -> io::Result<Vec<(String, Vec<u8>)>>

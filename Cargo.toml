@@ -12,7 +12,7 @@ repository = "https://github.com/philippkosarev/acd-rs"
 
 version = "0.0.1"
 edition = "2024"
-rust-version = "1.87.0"
+rust-version = "1.85.1"
 
 [dependencies]
 os_str_bytes = "7.2.1"

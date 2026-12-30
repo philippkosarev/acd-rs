@@ -1,6 +1,9 @@
 # acd-rs
 Rust library for reading and writing Assetto Corsa Data (.acd) files.
 
+[![crates.io](https://img.shields.io/crates/v/acd.svg)](https://crates.io/crates/acd)
+[![docs.rs](https://docs.rs/acd/badge.svg)](https://docs.rs/acd)
+
 ## Quickstart
 First, add acd-rs as a dependency:
 ```sh

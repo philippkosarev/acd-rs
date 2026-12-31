@@ -1,23 +1,31 @@
 //! Library for reading and writing Assetto Corsa Data (.acd) files.
 //!
 //! # Quickstart
-//!
+//! First, add [`acd`](https://crates.io/crates/acd) to dependencies:
+//! ```sh
+//! cargo add acd
 //! ```
-//! use acd;
 //!
+//! Then, you may [`read`] or [`write`](write()) an acd file like so:
+//! ```
 //! let file: &str = "data.acd";
+//!
+//! // Before reading or writing an acd file, you need to get the encryption
+//! // key for that file
 //! let crypt_key: String = acd::crypt_key(file).unwrap();
 //!
-//! // Writing a file
 //! # std::env::set_current_dir(std::env::temp_dir());
+//! // Writing a simple acd file
 //! let entries: &[(&str, &str)] = &[
 //!   ("filename.txt", "Some text inside filename.txt, inside data.acd"),
 //! ];
 //! acd::write(file, entries, &crypt_key).unwrap();
 //!
-//! // Reading a file
+//! // Reading the written acd file
 //! let entries: Vec<(String, Vec<u8>)> = acd::read(file, &crypt_key).unwrap();
 //! ```
+//!
+//! If you need to read from or write to a file stream, use [`load`] or [`dump`].
 //!
 //! # Caveats
 //!

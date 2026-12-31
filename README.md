@@ -33,3 +33,14 @@ acd::write(file, entries, &crypt_key).unwrap();
 If you need to read from or write to a file stream, use
 [`acd::load`](https://docs.rs/acd/latest/acd/fn.load.html) or
 [`acd::dump`](https://docs.rs/acd/latest/acd/fn.dump.html).
+
+## Caveats
+
+* The encryption key for an acd file is generated based on the name of the
+  file or, if the file's name starts with `"data"` (case-insensitive), on
+  the name of the directory. This means that renaming or moving an acd file
+  might make it impossible to decrypt, unless you know the original name.
+
+* Most acd files do not have a signature, so it's usually impossible to
+  check whether a given file is actualy an acd file without attempting to
+  read it.

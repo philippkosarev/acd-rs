@@ -42,7 +42,12 @@
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use std::fs::File;
-use std::io;
+use std::io::{
+  Write, Read,
+  Result as IoResult,
+  Error as IoError,
+  ErrorKind::{InvalidData, InvalidInput, UnexpectedEof},
+};
 
 use os_str_bytes::OsStrBytesExt;
 
@@ -73,7 +78,7 @@ fn u8toa(mut num: u8, dst: &mut [u8]) -> u8 {
 /// limited to just these cases:
 /// - If `path` is syntactically invalid; in particular, if it is empty.
 /// - If getting the [current directory](std::env::current_dir) fails.
-fn normalise_path<P: AsRef<Path>>(path: P) -> io::Result<PathBuf> {
+fn normalise_path<P: AsRef<Path>>(path: P) -> IoResult<PathBuf> {
   let path: &Path = path.as_ref();
   let mut path: PathBuf = match path.has_root() {
     true => path.to_owned(),
@@ -111,7 +116,7 @@ fn normalise_path<P: AsRef<Path>>(path: P) -> io::Result<PathBuf> {
 /// limited to just these cases:
 /// - If `path` is syntactically invalid; in particular, if it is empty.
 /// - If getting the [current directory](std::env::current_dir) fails.
-fn path_component_for_crypt_key<P: AsRef<Path>>(path: P) -> io::Result<OsString> {
+fn path_component_for_crypt_key<P: AsRef<Path>>(path: P) -> IoResult<OsString> {
   let path: PathBuf = normalise_path(path.as_ref())?;
   let Some(name) = path.file_name() else {
     // After normalise_path, this branch should only be reached if the path
@@ -145,7 +150,7 @@ fn path_component_for_crypt_key<P: AsRef<Path>>(path: P) -> io::Result<OsString>
 /// limited to just these cases:
 /// - If `path` is syntactically invalid; in particular, if it is empty.
 /// - If getting the [current directory](std::env::current_dir) fails.
-pub fn crypt_key<P: AsRef<Path>>(path: P) -> io::Result<String> {
+pub fn crypt_key<P: AsRef<Path>>(path: P) -> IoResult<String> {
   let name = path_component_for_crypt_key(path.as_ref())?.into_encoded_bytes();
   let name_len = name.len();
   let mut n: u8;
@@ -249,16 +254,16 @@ fn decrypt(data: &mut Vec<u8>, crypt_key: &str) {
 ///
 /// # Errors
 /// This function will return an error in the following situations:
-/// - If [writing](io::Write::write_all) to the file stream fails.
+/// - If [writing](Write::write_all) to the file stream fails.
 /// - If an entry's name or data is longer than [`u32::MAX`] bytes. This is a
 ///   limitation of the file format.
 pub fn dump<'a, F, C, CK, CV, K>(
   stream: &mut F,
   entries: C,
   crypt_key: K,
-) -> io::Result<()>
+) -> IoResult<()>
 where
-  F: io::Write,
+  F: Write,
   C: IntoIterator<Item = &'a (CK, CV)>,
   CK: AsRef<str> + 'a,
   CV: AsRef<[u8]> + 'a,
@@ -268,9 +273,8 @@ where
     // Writing entry name
     let name = name.as_ref().as_bytes();
     let Ok(name_len) = u32::try_from(name.len()) else {
-      return Err(io::Error::new(
-        io::ErrorKind::InvalidInput,
-        "Entry name is longer than 4294967295 bytes",
+      return Err(IoError::new(
+        InvalidInput, "Entry name is longer than 4294967295 bytes",
       ));
     };
     let name_len = name_len.to_le_bytes();
@@ -279,9 +283,8 @@ where
     // Writing entry data
     let data = data.as_ref();
     let Ok(data_len) = u32::try_from(data.len()) else {
-      return Err(io::Error::new(
-        io::ErrorKind::InvalidInput,
-        "Entry data is longer than 4294967295 bytes",
+      return Err(IoError::new(
+        InvalidInput, "Entry data is longer than 4294967295 bytes",
       ));
     };
     let data_len = data_len.to_le_bytes();
@@ -299,13 +302,14 @@ where
 ///
 /// # Errors
 /// This function will return an error in the following situations:
-/// - If [reading](io::Read::read_exact) the file stream fails.
-/// - If an entry's name is not valid utf-8.
+/// - If [reading](Read::read_exact) the file stream fails.
+/// - If the name of an entry is not valid utf-8.
 pub fn load<F, K>(
-  stream: &mut F, crypt_key: K,
-) -> io::Result<Vec<(String, Vec<u8>)>>
+  stream: &mut F,
+  crypt_key: K,
+) -> IoResult<Vec<(String, Vec<u8>)>>
 where
-  F: io::Read,
+  F: Read,
   K: AsRef<str>,
 {
   let crypt_key = crypt_key.as_ref();
@@ -314,7 +318,7 @@ where
     // Reading entry name
     let mut name_len = [0u8; 4];
     if let Err(err) = stream.read_exact(&mut name_len) {
-      if err.kind() == io::ErrorKind::UnexpectedEof {
+      if err.kind() == UnexpectedEof {
         break;
       } else {
         return Err(err);
@@ -326,9 +330,8 @@ where
     let name_string = match String::from_utf8(name_buf) {
       Ok(v) => v,
       Err(_) => {
-        return Err(io::Error::new(
-          io::ErrorKind::InvalidData,
-          "Entry's name is not valid utf-8",
+        return Err(IoError::new(
+          InvalidData, "Entry name is not valid utf-8",
         ));
       },
     };
@@ -353,8 +356,10 @@ where
 /// - If [creating](File::create) the file fails.
 /// - If [`dump`]ing to the created file fails.
 pub fn write<'a, P, C, CK, CV, K>(
-  path: P, entries: C, crypt_key: K,
-) -> io::Result<()>
+  path: P,
+  entries: C,
+  crypt_key: K,
+) -> IoResult<()>
 where
   P: AsRef<Path>,
   C: IntoIterator<Item = &'a (CK, CV)>,
@@ -375,8 +380,9 @@ where
 /// - If [opening](File::open) the file stream fails.
 /// - If [loading](load) the opened file stream fails.
 pub fn read<P, K>(
-  path: P, crypt_key: K,
-) -> io::Result<Vec<(String, Vec<u8>)>>
+  path: P,
+  crypt_key: K,
+) -> IoResult<Vec<(String, Vec<u8>)>>
 where
   P: AsRef<Path>,
   K: AsRef<str>,

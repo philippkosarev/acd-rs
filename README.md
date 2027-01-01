@@ -34,6 +34,8 @@ If you need to read from or write to a file stream, use
 [`acd::load`](https://docs.rs/acd/latest/acd/fn.load.html) or
 [`acd::dump`](https://docs.rs/acd/latest/acd/fn.dump.html).
 
+For more information, see the [documentation](https://docs.rs/acd).
+
 ## Caveats
 
 * The encryption key for an acd file is generated based on the name of the
